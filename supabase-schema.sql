@@ -33,16 +33,18 @@ CREATE TABLE products (
   name TEXT NOT NULL,
   product_type TEXT NOT NULL CHECK (product_type IN ('brennevin', 'vin_sterkol', 'svakol', 'lettol')),
   alcohol_percentage NUMERIC(5,2) NOT NULL,
+  sale_price NUMERIC(10,2),
+  purchase_price NUMERIC(10,2),
+  country TEXT DEFAULT '',
   created_at TIMESTAMPTZ DEFAULT now()
 );
 
--- Sales records
+-- Sales records (daily)
 CREATE TABLE sales (
   id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
   bar_id UUID NOT NULL REFERENCES bars(id) ON DELETE CASCADE,
   product_id UUID NOT NULL REFERENCES products(id) ON DELETE CASCADE,
-  week_number INTEGER NOT NULL CHECK (week_number BETWEEN 1 AND 53),
-  year INTEGER NOT NULL,
+  sale_date DATE NOT NULL DEFAULT CURRENT_DATE,
   liters NUMERIC(10,2) NOT NULL,
   calculated_tax NUMERIC(12,2) NOT NULL,
   created_at TIMESTAMPTZ DEFAULT now()
@@ -53,7 +55,7 @@ CREATE TABLE sales (
 
 CREATE INDEX idx_products_bar_id ON products(bar_id);
 CREATE INDEX idx_sales_bar_id ON sales(bar_id);
-CREATE INDEX idx_sales_week ON sales(bar_id, week_number, year);
+CREATE INDEX idx_sales_date ON sales(bar_id, sale_date);
 CREATE INDEX idx_profiles_bar_id ON profiles(bar_id);
 
 -- 3. ROW LEVEL SECURITY (RLS)

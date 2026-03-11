@@ -3,81 +3,63 @@
 import { useEffect, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { Product, ProductType } from '@/types/database';
-import { productTypeLabels, productTypeOptions } from '@/lib/tax-rates';
-import { Plus, Pencil, Trash2 } from 'lucide-react';
+import { productTypeOptions } from '@/lib/tax-rates';
+import AppShell from '@/components/AppShell';
 
 export default function ProductsPage() {
   const [products, setProducts] = useState<Product[]>([]);
   const [barId, setBarId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [showForm, setShowForm] = useState(false);
-  const [editingProduct, setEditingProduct] = useState<Product | null>(null);
+  const [error, setError] = useState('');
+
   const [name, setName] = useState('');
   const [productType, setProductType] = useState<ProductType>('brennevin');
   const [alcoholPercentage, setAlcoholPercentage] = useState('');
+  const [salePrice, setSalePrice] = useState('');
+  const [purchasePrice, setPurchasePrice] = useState('');
+  const [country, setCountry] = useState('');
 
-  useEffect(() => {
-    fetchProducts();
-  }, []);
+  useEffect(() => { fetchProducts(); }, []);
 
   async function fetchProducts() {
-    const supabase = createClient();
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) return;
+    try {
+      const supabase = createClient();
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user) { setError('Ikke innlogget'); setLoading(false); return; }
 
-    const { data: profile } = await supabase
-      .from('profiles')
-      .select('bar_id')
-      .eq('id', user.id)
-      .single();
+      const { data: profile } = await supabase
+        .from('profiles').select('bar_id').eq('id', user.id).single();
 
-    if (!profile?.bar_id) return;
-    setBarId(profile.bar_id);
+      if (!profile?.bar_id) { setError('Kunne ikke laste profil.'); setLoading(false); return; }
+      setBarId(profile.bar_id);
 
-    const { data } = await supabase
-      .from('products')
-      .select('*')
-      .eq('bar_id', profile.bar_id)
-      .order('name');
+      const { data } = await supabase
+        .from('products').select('*').eq('bar_id', profile.bar_id).order('name');
 
-    setProducts(data || []);
-    setLoading(false);
-  }
-
-  function openForm(product?: Product) {
-    if (product) {
-      setEditingProduct(product);
-      setName(product.name);
-      setProductType(product.product_type);
-      setAlcoholPercentage(product.alcohol_percentage.toString());
-    } else {
-      setEditingProduct(null);
-      setName('');
-      setProductType('brennevin');
-      setAlcoholPercentage('');
+      setProducts(data || []);
+    } catch {
+      setError('Noe gikk galt.');
+    } finally {
+      setLoading(false);
     }
-    setShowForm(true);
   }
 
-  async function handleSave(e: React.FormEvent) {
+  async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!barId) return;
 
     const supabase = createClient();
-    const productData = {
+    await supabase.from('products').insert({
       bar_id: barId,
       name,
       product_type: productType,
       alcohol_percentage: parseFloat(alcoholPercentage),
-    };
+      sale_price: salePrice ? parseFloat(salePrice) : null,
+      purchase_price: purchasePrice ? parseFloat(purchasePrice) : null,
+      country: country || '',
+    });
 
-    if (editingProduct) {
-      await supabase.from('products').update(productData).eq('id', editingProduct.id);
-    } else {
-      await supabase.from('products').insert(productData);
-    }
-
-    setShowForm(false);
+    setName(''); setAlcoholPercentage(''); setSalePrice(''); setPurchasePrice(''); setCountry('');
     fetchProducts();
   }
 
@@ -88,136 +70,119 @@ export default function ProductsPage() {
     fetchProducts();
   }
 
-  return (
-    <div>
-      <div className="flex items-center justify-between mb-8">
-        <h1 className="text-2xl font-bold">Produktregister</h1>
-        <button
-          onClick={() => openForm()}
-          className="bg-accent hover:bg-accent-hover text-white px-4 py-2 rounded-lg text-sm font-medium flex items-center gap-2 transition-colors"
-        >
-          <Plus className="w-4 h-4" />
-          Nytt produkt
-        </button>
-      </div>
+  function getCategoryLabel(type: ProductType): string {
+    const labels: Record<ProductType, string> = {
+      brennevin: 'Brennevin (>22%)',
+      vin_sterkol: 'Vin/Sterkøl (>4.7%)',
+      svakol: 'Svak (3.7-4.7%)',
+      lettol: 'Lett (0.7-2.7%)',
+    };
+    return labels[type];
+  }
 
-      {/* Form modal */}
-      {showForm && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-          <div className="bg-bg-card border border-border rounded-xl p-6 w-full max-w-md">
-            <h2 className="text-lg font-semibold mb-4">
-              {editingProduct ? 'Rediger produkt' : 'Nytt produkt'}
-            </h2>
-            <form onSubmit={handleSave} className="space-y-4">
-              <div>
-                <label className="block text-sm text-text-secondary mb-1">Navn</label>
-                <input
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  required
-                  placeholder="F.eks. Dahls Pils"
-                />
-              </div>
-              <div>
-                <label className="block text-sm text-text-secondary mb-1">Produkttype</label>
-                <select
-                  value={productType}
-                  onChange={(e) => setProductType(e.target.value as ProductType)}
-                >
-                  {productTypeOptions.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block text-sm text-text-secondary mb-1">Alkoholprosent (%)</label>
-                <input
-                  type="number"
-                  step="0.1"
-                  min="0"
-                  max="100"
-                  value={alcoholPercentage}
-                  onChange={(e) => setAlcoholPercentage(e.target.value)}
-                  required
-                  placeholder="F.eks. 4.7"
-                />
-              </div>
-              <div className="flex gap-3 pt-2">
-                <button
-                  type="submit"
-                  className="flex-1 bg-accent hover:bg-accent-hover text-white py-2.5 rounded-lg text-sm font-medium transition-colors"
-                >
-                  {editingProduct ? 'Lagre endringer' : 'Legg til'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowForm(false)}
-                  className="flex-1 bg-bg-hover text-text-primary py-2.5 rounded-lg text-sm font-medium transition-colors"
-                >
-                  Avbryt
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+  function getCategoryColor(type: ProductType): string {
+    const colors: Record<ProductType, string> = {
+      brennevin: 'bg-red-50 text-red-700 border border-red-200',
+      vin_sterkol: 'bg-purple-50 text-purple-700 border border-purple-200',
+      svakol: 'bg-green-50 text-green-700 border border-green-200',
+      lettol: 'bg-blue-50 text-blue-700 border border-blue-200',
+    };
+    return colors[type];
+  }
+
+  return (
+    <AppShell>
+      <h2 className="text-xl font-bold text-text-dark mb-6">Produktregister</h2>
+
+      {error && (
+        <div className="bg-red-50 border border-red-200 text-danger rounded-md p-4 mb-6 text-sm">{error}</div>
       )}
 
-      {/* Product list */}
-      {loading ? (
-        <p className="text-text-secondary">Laster...</p>
-      ) : products.length === 0 ? (
-        <div className="bg-bg-card border border-border rounded-xl p-8 text-center">
-          <p className="text-text-secondary">Ingen produkter registrert ennå.</p>
-          <button
-            onClick={() => openForm()}
-            className="text-accent hover:text-accent-hover text-sm mt-2 transition-colors"
-          >
-            Legg til ditt første produkt
-          </button>
+      {/* Inline form */}
+      <form onSubmit={handleSubmit} className="mb-10">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+          <div>
+            <label className="block text-sm text-text-secondary mb-1">Produktnavn *</label>
+            <input value={name} onChange={(e) => setName(e.target.value)} required />
+          </div>
+          <div>
+            <label className="block text-sm text-text-secondary mb-1">Land</label>
+            <input value={country} onChange={(e) => setCountry(e.target.value)} />
+          </div>
         </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+          <div>
+            <label className="block text-sm text-text-secondary mb-1">Produkttype *</label>
+            <select value={productType} onChange={(e) => setProductType(e.target.value as ProductType)}>
+              {productTypeOptions.map((opt) => (
+                <option key={opt.value} value={opt.value}>{opt.label}</option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="block text-sm text-text-secondary mb-1">Alkoholprosent (vol%) *</label>
+            <input type="number" step="0.1" min="0" max="100" value={alcoholPercentage} onChange={(e) => setAlcoholPercentage(e.target.value)} required />
+          </div>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
+          <div>
+            <label className="block text-sm text-text-secondary mb-1">Innkjøpspris (kr)</label>
+            <input type="number" step="0.01" min="0" value={purchasePrice} onChange={(e) => setPurchasePrice(e.target.value)} />
+          </div>
+          <div>
+            <label className="block text-sm text-text-secondary mb-1">Salgspris (kr)</label>
+            <input type="number" step="0.01" min="0" value={salePrice} onChange={(e) => setSalePrice(e.target.value)} />
+          </div>
+        </div>
+        <button type="submit" className="bg-brand hover:bg-brand-hover text-white px-6 py-2.5 rounded-md text-sm font-medium transition-colors">
+          Legg til produkt
+        </button>
+      </form>
+
+      {/* Products table */}
+      <h3 className="text-lg font-bold text-text-dark mb-4">Registrerte produkter</h3>
+      {loading ? (
+        <p className="text-text-secondary text-sm">Laster...</p>
       ) : (
-        <div className="bg-bg-card border border-border rounded-xl overflow-hidden">
+        <div className="bg-white border border-border rounded-lg overflow-hidden">
           <table className="w-full text-sm">
             <thead>
-              <tr className="border-b border-border text-text-secondary">
-                <th className="text-left p-4">Navn</th>
-                <th className="text-left p-4">Produkttype</th>
-                <th className="text-right p-4">Alkohol %</th>
-                <th className="text-right p-4">Handlinger</th>
+              <tr className="bg-bg-table-head text-text-secondary text-xs uppercase tracking-wider">
+                <th className="text-left p-4 font-semibold">Navn</th>
+                <th className="text-left p-4 font-semibold">Land</th>
+                <th className="text-left p-4 font-semibold">Alkohol%</th>
+                <th className="text-left p-4 font-semibold">Innkjøp</th>
+                <th className="text-left p-4 font-semibold">Salg</th>
+                <th className="text-left p-4 font-semibold">Kategori</th>
+                <th className="text-right p-4 font-semibold"></th>
               </tr>
             </thead>
             <tbody>
-              {products.map((product) => (
-                <tr key={product.id} className="border-b border-border last:border-0 hover:bg-bg-hover">
-                  <td className="p-4">{product.name}</td>
-                  <td className="p-4 text-text-secondary">
-                    {productTypeLabels[product.product_type]}
-                  </td>
-                  <td className="p-4 text-right">{product.alcohol_percentage}%</td>
-                  <td className="p-4 text-right">
-                    <div className="flex items-center justify-end gap-2">
-                      <button
-                        onClick={() => openForm(product)}
-                        className="p-1.5 hover:bg-bg-hover rounded text-text-secondary hover:text-text-primary transition-colors"
-                      >
-                        <Pencil className="w-4 h-4" />
-                      </button>
-                      <button
-                        onClick={() => handleDelete(product.id)}
-                        className="p-1.5 hover:bg-bg-hover rounded text-text-secondary hover:text-danger transition-colors"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
+              {products.length === 0 ? (
+                <tr><td colSpan={7} className="p-8 text-text-muted text-center">Ingen produkter registrert ennå</td></tr>
+              ) : (
+                products.map((p) => (
+                  <tr key={p.id} className="border-t border-border">
+                    <td className="p-4 font-medium">{p.name}</td>
+                    <td className="p-4">{p.country || '—'}</td>
+                    <td className="p-4">{p.alcohol_percentage}%</td>
+                    <td className="p-4">{p.purchase_price ? `${p.purchase_price.toFixed(2)} kr` : '—'}</td>
+                    <td className="p-4">{p.sale_price ? `${p.sale_price.toFixed(2)} kr` : '—'}</td>
+                    <td className="p-4">
+                      <span className={`text-xs px-2 py-1 rounded-full ${getCategoryColor(p.product_type)}`}>
+                        {getCategoryLabel(p.product_type)}
+                      </span>
+                    </td>
+                    <td className="p-4 text-right">
+                      <button onClick={() => handleDelete(p.id)} className="text-text-muted hover:text-danger text-xs transition-colors">Slett</button>
+                    </td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>
       )}
-    </div>
+    </AppShell>
   );
 }

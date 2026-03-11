@@ -3,8 +3,6 @@
 import { useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { useRouter } from 'next/navigation';
-import { Wine } from 'lucide-react';
-import Link from 'next/link';
 
 export default function LoginPage() {
   const [email, setEmail] = useState('');
@@ -20,21 +18,28 @@ export default function LoginPage() {
     setError('');
     setLoading(true);
 
-    const supabase = createClient();
-    const { error } = await supabase.auth.signInWithPassword({ email, password });
+    try {
+      const supabase = createClient();
+      const { data: authData, error: authError } = await supabase.auth.signInWithPassword({ email, password });
 
-    if (error) {
-      setError('Feil e-post eller passord');
+      if (authError) {
+        setError('Feil e-post eller passord');
+        setLoading(false);
+        return;
+      }
+
+      const { data: profile } = await supabase
+        .from('profiles')
+        .select('role')
+        .eq('id', authData.user.id)
+        .single();
+
+      router.refresh();
+      router.push(profile?.role === 'superadmin' ? '/admin' : '/dashboard');
+    } catch {
+      setError('Noe gikk galt. Prøv igjen.');
       setLoading(false);
-      return;
     }
-
-    const { data: profile } = await supabase
-      .from('profiles')
-      .select('role')
-      .single();
-
-    router.push(profile?.role === 'superadmin' ? '/admin' : '/dashboard');
   }
 
   async function handleReset(e: React.FormEvent) {
@@ -56,19 +61,13 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center px-4">
+    <div className="min-h-screen flex items-center justify-center px-4 bg-bg-gray">
       <div className="w-full max-w-sm">
-        <div className="text-center mb-8">
-          <Link href="/" className="inline-flex items-center gap-2">
-            <Wine className="w-8 h-8 text-accent" />
-            <span className="text-2xl font-bold">Avgiftsportalen</span>
-          </Link>
-        </div>
-
-        <div className="bg-bg-card border border-border rounded-xl p-6">
-          <h2 className="text-lg font-semibold mb-4">
-            {resetMode ? 'Tilbakestill passord' : 'Logg inn'}
-          </h2>
+        <div className="bg-white border border-border rounded-lg p-8 shadow-sm">
+          <h2 className="text-xl font-bold text-text-dark mb-1">Vinimport Portal</h2>
+          <p className="text-sm text-text-secondary mb-6">
+            {resetMode ? 'Tilbakestill passord' : 'Logg inn for å fortsette'}
+          </p>
 
           {resetSent ? (
             <div className="text-success text-sm">
@@ -105,7 +104,7 @@ export default function LoginPage() {
               <button
                 type="submit"
                 disabled={loading}
-                className="w-full bg-accent hover:bg-accent-hover text-white py-2.5 rounded-lg text-sm font-medium transition-colors disabled:opacity-50"
+                className="w-full bg-brand hover:bg-brand-hover text-white py-2.5 rounded-md text-sm font-medium transition-colors disabled:opacity-50"
               >
                 {loading ? 'Vennligst vent...' : resetMode ? 'Send tilbakestillingslenke' : 'Logg inn'}
               </button>
@@ -118,7 +117,7 @@ export default function LoginPage() {
               setResetSent(false);
               setError('');
             }}
-            className="mt-4 text-sm text-accent hover:text-accent-hover transition-colors"
+            className="mt-4 text-sm text-brand hover:text-brand-hover transition-colors"
           >
             {resetMode ? 'Tilbake til innlogging' : 'Glemt passord?'}
           </button>

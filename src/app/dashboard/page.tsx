@@ -2,187 +2,126 @@
 
 import { useEffect, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
-import { getCurrentWeek, getWeekDateRange } from '@/lib/week-utils';
-import { productTypeLabels } from '@/lib/tax-rates';
-import { Sale, ProductType } from '@/types/database';
-import { AlertTriangle, TrendingUp, TrendingDown } from 'lucide-react';
-
-interface WeekSummary {
-  productType: ProductType;
-  totalLiters: number;
-  totalTax: number;
-}
+import { getMonthOptions, getMonthDateRange } from '@/lib/date-utils';
+import { Sale } from '@/types/database';
+import AppShell from '@/components/AppShell';
 
 export default function DashboardPage() {
-  const [currentWeekSales, setCurrentWeekSales] = useState<Sale[]>([]);
-  const [previousWeekSales, setPreviousWeekSales] = useState<Sale[]>([]);
+  const [sales, setSales] = useState<Sale[]>([]);
+  const [productCount, setProductCount] = useState(0);
   const [loading, setLoading] = useState(true);
-  const [barName, setBarName] = useState('');
-  const { week, year } = getCurrentWeek();
+  const [error, setError] = useState('');
+
+  const monthOptions = getMonthOptions(12);
+  const currentMonth = monthOptions[0];
 
   useEffect(() => {
-    async function fetchData() {
-      const supabase = createClient();
+    fetchData();
+  }, []);
 
+  async function fetchData() {
+    try {
+      const supabase = createClient();
       const { data: { user } } = await supabase.auth.getUser();
-      if (!user) return;
+      if (!user) { setError('Ikke innlogget'); setLoading(false); return; }
 
       const { data: profile } = await supabase
-        .from('profiles')
-        .select('bar_id')
-        .eq('id', user.id)
-        .single();
+        .from('profiles').select('bar_id').eq('id', user.id).single();
 
-      if (!profile?.bar_id) return;
+      if (!profile?.bar_id) { setError('Kunne ikke laste profil.'); setLoading(false); return; }
 
-      const { data: bar } = await supabase
-        .from('bars')
-        .select('name')
-        .eq('id', profile.bar_id)
-        .single();
+      const range = getMonthDateRange(currentMonth.year, currentMonth.month);
 
-      if (bar) setBarName(bar.name);
-
-      const [currentRes, prevRes] = await Promise.all([
+      const [salesRes, productsRes] = await Promise.all([
         supabase
           .from('sales')
           .select('*, product:products(*)')
           .eq('bar_id', profile.bar_id)
-          .eq('week_number', week)
-          .eq('year', year),
+          .gte('sale_date', range.startDate)
+          .lte('sale_date', range.endDate)
+          .order('sale_date', { ascending: false }),
         supabase
-          .from('sales')
-          .select('*, product:products(*)')
-          .eq('bar_id', profile.bar_id)
-          .eq('week_number', week - 1 > 0 ? week - 1 : 52)
-          .eq('year', week - 1 > 0 ? year : year - 1),
+          .from('products')
+          .select('id', { count: 'exact' })
+          .eq('bar_id', profile.bar_id),
       ]);
 
-      setCurrentWeekSales(currentRes.data || []);
-      setPreviousWeekSales(prevRes.data || []);
+      setSales(salesRes.data || []);
+      setProductCount(productsRes.count || 0);
+    } catch {
+      setError('Noe gikk galt.');
+    } finally {
       setLoading(false);
     }
-
-    fetchData();
-  }, [week, year]);
-
-  function summarize(sales: Sale[]): WeekSummary[] {
-    const map = new Map<ProductType, WeekSummary>();
-    for (const sale of sales) {
-      const type = sale.product?.product_type;
-      if (!type) continue;
-      const existing = map.get(type) || { productType: type, totalLiters: 0, totalTax: 0 };
-      existing.totalLiters += sale.liters;
-      existing.totalTax += sale.calculated_tax;
-      map.set(type, existing);
-    }
-    return Array.from(map.values());
   }
 
-  const currentSummary = summarize(currentWeekSales);
-  const previousSummary = summarize(previousWeekSales);
-  const totalTaxCurrent = currentSummary.reduce((sum, s) => sum + s.totalTax, 0);
-  const totalTaxPrevious = previousSummary.reduce((sum, s) => sum + s.totalTax, 0);
-  const noSalesThisWeek = currentWeekSales.length === 0 && !loading;
+  const totalLiters = sales.reduce((sum, s) => sum + s.liters, 0);
+  const totalTax = sales.reduce((sum, s) => sum + s.calculated_tax, 0);
 
   return (
-    <div>
-      <div className="mb-8">
-        <h1 className="text-2xl font-bold">{barName || 'Dashboard'}</h1>
-        <p className="text-text-secondary text-sm mt-1">
-          Uke {week}, {year} — {getWeekDateRange(week, year)}
-        </p>
-      </div>
+    <AppShell>
+      <h2 className="text-xl font-bold text-text-dark mb-6">Oversikt</h2>
 
-      {noSalesThisWeek && (
-        <div className="bg-warning/10 border border-warning/30 text-warning rounded-lg p-4 mb-6 flex items-center gap-3">
-          <AlertTriangle className="w-5 h-5 flex-shrink-0" />
-          <span className="text-sm">Ingen salg er registrert for denne uken ennå.</span>
+      {error && (
+        <div className="bg-red-50 border border-red-200 text-danger rounded-md p-4 mb-6 text-sm">
+          {error}
         </div>
       )}
 
-      {/* Total tax summary */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-8">
-        <div className="bg-bg-card border border-border rounded-xl p-6">
-          <p className="text-text-secondary text-sm mb-1">Total avgift denne uken</p>
-          <p className="text-3xl font-bold">
-            {totalTaxCurrent.toLocaleString('nb-NO', { minimumFractionDigits: 2 })} kr
-          </p>
-        </div>
-        <div className="bg-bg-card border border-border rounded-xl p-6">
-          <p className="text-text-secondary text-sm mb-1">Forrige uke</p>
-          <p className="text-3xl font-bold">
-            {totalTaxPrevious.toLocaleString('nb-NO', { minimumFractionDigits: 2 })} kr
-          </p>
-          {totalTaxPrevious > 0 && (
-            <div className="flex items-center gap-1 mt-2 text-sm">
-              {totalTaxCurrent >= totalTaxPrevious ? (
-                <>
-                  <TrendingUp className="w-4 h-4 text-success" />
-                  <span className="text-success">
-                    +{((totalTaxCurrent / totalTaxPrevious - 1) * 100).toFixed(1)}%
-                  </span>
-                </>
-              ) : (
-                <>
-                  <TrendingDown className="w-4 h-4 text-danger" />
-                  <span className="text-danger">
-                    {((totalTaxCurrent / totalTaxPrevious - 1) * 100).toFixed(1)}%
-                  </span>
-                </>
-              )}
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Per product type */}
-      <h2 className="text-lg font-semibold mb-4">Per produkttype</h2>
       {loading ? (
-        <p className="text-text-secondary">Laster...</p>
+        <p className="text-text-secondary text-sm">Laster...</p>
       ) : (
-        <div className="bg-bg-card border border-border rounded-xl overflow-hidden">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b border-border text-text-secondary">
-                <th className="text-left p-4">Produkttype</th>
-                <th className="text-right p-4">Liter</th>
-                <th className="text-right p-4">Avgift</th>
-                <th className="text-right p-4">Forrige uke</th>
-              </tr>
-            </thead>
-            <tbody>
-              {currentSummary.length === 0 ? (
-                <tr>
-                  <td colSpan={4} className="p-4 text-text-muted text-center">
-                    Ingen salgsdata ennå
-                  </td>
+        <>
+          {/* KPI Cards */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-10">
+            <div className="bg-white border border-border rounded-lg p-5 border-l-4 border-l-accent-brown">
+              <p className="text-xs font-semibold uppercase tracking-wider text-text-secondary mb-2">Totalt antall produkter</p>
+              <p className="text-3xl font-bold text-text-dark">{productCount}</p>
+            </div>
+            <div className="bg-white border border-border rounded-lg p-5 border-l-4 border-l-accent-teal">
+              <p className="text-xs font-semibold uppercase tracking-wider text-text-secondary mb-2">Salg denne måneden (liter)</p>
+              <p className="text-3xl font-bold text-text-dark">{totalLiters.toFixed(2)}</p>
+            </div>
+            <div className="bg-white border border-border rounded-lg p-5 border-l-4 border-l-accent-orange">
+              <p className="text-xs font-semibold uppercase tracking-wider text-text-secondary mb-2">Beregnet avgift denne måneden</p>
+              <p className="text-3xl font-bold text-text-dark">{totalTax.toFixed(2)} kr</p>
+            </div>
+          </div>
+
+          {/* Recent sales */}
+          <h3 className="text-lg font-bold text-text-dark mb-4">Siste salg</h3>
+          <div className="bg-white border border-border rounded-lg overflow-hidden">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="bg-bg-table-head text-text-secondary text-xs uppercase tracking-wider">
+                  <th className="text-left p-4 font-semibold">Dato</th>
+                  <th className="text-left p-4 font-semibold">Produkt</th>
+                  <th className="text-left p-4 font-semibold">Liter</th>
+                  <th className="text-left p-4 font-semibold">Avgift</th>
                 </tr>
-              ) : (
-                currentSummary.map((s) => {
-                  const prev = previousSummary.find((p) => p.productType === s.productType);
-                  return (
-                    <tr key={s.productType} className="border-b border-border last:border-0">
-                      <td className="p-4">{productTypeLabels[s.productType]}</td>
-                      <td className="p-4 text-right">
-                        {s.totalLiters.toLocaleString('nb-NO', { minimumFractionDigits: 2 })} L
-                      </td>
-                      <td className="p-4 text-right">
-                        {s.totalTax.toLocaleString('nb-NO', { minimumFractionDigits: 2 })} kr
-                      </td>
-                      <td className="p-4 text-right text-text-secondary">
-                        {prev
-                          ? `${prev.totalTax.toLocaleString('nb-NO', { minimumFractionDigits: 2 })} kr`
-                          : '—'}
-                      </td>
+              </thead>
+              <tbody>
+                {sales.length === 0 ? (
+                  <tr>
+                    <td colSpan={4} className="p-8 text-text-muted text-center">
+                      Ingen salg registrert denne måneden
+                    </td>
+                  </tr>
+                ) : (
+                  sales.slice(0, 10).map((sale) => (
+                    <tr key={sale.id} className="border-t border-border">
+                      <td className="p-4">{new Date(sale.sale_date).toLocaleDateString('nb-NO')}</td>
+                      <td className="p-4">{sale.product?.name || '—'}</td>
+                      <td className="p-4">{sale.liters} L</td>
+                      <td className="p-4">{sale.calculated_tax.toFixed(2)} kr</td>
                     </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </>
       )}
-    </div>
+    </AppShell>
   );
 }

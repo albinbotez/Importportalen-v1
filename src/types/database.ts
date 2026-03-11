@@ -16,6 +16,9 @@ export interface Product {
   name: string;
   product_type: ProductType;
   alcohol_percentage: number;
+  sale_price: number | null;
+  purchase_price: number | null;
+  country: string;
   created_at: string;
 }
 
@@ -25,8 +28,7 @@ export interface Sale {
   id: string;
   bar_id: string;
   product_id: string;
-  week_number: number;
-  year: number;
+  sale_date: string;
   liters: number;
   calculated_tax: number;
   created_at: string;
